@@ -1,0 +1,12 @@
+data/exchange.db
+data/exchange.db-wal
+data/exchange.db-shm
+data/backups/
+.env
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+dist/

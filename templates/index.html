@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vocabulary Trainer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<nav>
+    <button class="active" onclick="showView('add')">Add Words</button>
+    <button onclick="showView('quiz')">Quiz</button>
+    <button onclick="showView('list')">Word List</button>
+    <button onclick="showView('stats')">Statistics</button>
+</nav>
+
+<!-- ADD WORDS VIEW -->
+<div class="container">
+<div id="view-add" class="view active">
+    <h2 style="margin-bottom:16px">Add New Word</h2>
+    <div class="form-group">
+        <label>Language Pair</label>
+        <select id="add-lang">
+            <option value="es-en">Spanish - English</option>
+            <option value="en-de">English - German</option>
+        </select>
+    </div>
+    <div class="form-group">
+        <label>Term</label>
+        <input id="add-term" type="text" placeholder="e.g. casa">
+    </div>
+    <div class="form-group">
+        <label>Translation</label>
+        <input id="add-translation" type="text" placeholder="e.g. house">
+    </div>
+    <button class="btn btn-primary" onclick="addWord()">Add Word</button>
+    <div id="add-message"></div>
+
+    <hr style="margin:24px 0; border:none; border-top:1px solid #eee">
+    <h3 style="margin-bottom:10px">Batch Upload (CSV)</h3>
+    <p style="font-size:14px; color:#7f8c8d; margin-bottom:12px">Upload a CSV file with <code>term;translation</code> per line. Uses the language pair selected above.</p>
+    <input type="file" id="csv-file" accept=".csv,.txt" style="margin-bottom:10px">
+    <br>
+    <button class="btn btn-primary" onclick="uploadCSV()" id="upload-btn">Upload</button>
+    <div id="upload-message"></div>
+
+    <hr style="margin:24px 0; border:none; border-top:1px solid #eee">
+    <h3 style="margin-bottom:10px">Example Sentences</h3>
+    <p style="font-size:14px; color:#7f8c8d; margin-bottom:12px">Generate example sentences for words that don't have them yet.</p>
+    <button class="btn btn-secondary" onclick="generateExamples()" id="gen-btn">Generate Examples</button>
+    <div id="gen-message"></div>
+</div>
+
+<!-- QUIZ VIEW -->
+<div id="view-quiz" class="view">
+    <h2 style="margin-bottom:16px">Quiz</h2>
+    <div class="form-group">
+        <label>Language Pair</label>
+        <select id="quiz-lang" onchange="loadQuiz()">
+            <option value="">All</option>
+            <option value="es-en">Spanish - English</option>
+            <option value="en-de">English - German</option>
+        </select>
+    </div>
+    <div id="quiz-area"></div>
+</div>
+
+<!-- WORD LIST VIEW -->
+<div id="view-list" class="view">
+    <h2 style="margin-bottom:16px">Word List</h2>
+    <div class="form-group">
+        <label>Filter by Language</label>
+        <select id="list-lang" onchange="loadWordList()">
+            <option value="">All</option>
+            <option value="es-en">Spanish - English</option>
+            <option value="en-de">English - German</option>
+        </select>
+    </div>
+    <div id="word-list-area"></div>
+</div>
+
+<!-- STATS VIEW -->
+<div id="view-stats" class="view">
+    <h2 style="margin-bottom:16px">Statistics (Last 7 Days)</h2>
+    <div id="stats-area"></div>
+</div>
+</div>
+
+<script>
+const LANG_LABELS = {"es-en": "Spanish - English", "en-de": "English - German"};
+const DIR_LABELS = {
+    "es-en": {forward: "Translate to English", reverse: "Translate to Spanish"},
+    "en-de": {forward: "Translate to German", reverse: "Translate to English"},
+};
+
+function showView(name) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.getElementById('view-' + name).classList.add('active');
+    document.querySelectorAll('nav button')[['add','quiz','list','stats'].indexOf(name)].classList.add('active');
+
+    if (name === 'quiz') loadQuiz();
+    if (name === 'list') loadWordList();
+    if (name === 'stats') loadStats();
+}
+
+// --- Upload CSV ---
+async function uploadCSV() {
+    const fileInput = document.getElementById('csv-file');
+    const file = fileInput.files[0];
+    if (!file) { showMessage('upload-message', 'Please select a file', 'error'); return; }
+
+    const lang = document.getElementById('add-lang').value;
+    const form = new FormData();
+    form.append('file', file);
+    form.append('lang_pair', lang);
+
+    const btn = document.getElementById('upload-btn');
+    btn.disabled = true;
+    btn.innerHTML = 'Uploading...<span class="spinner"></span>';
+
+    try {
+        const res = await fetch('/api/words/upload', {method: 'POST', body: form});
+        const data = await res.json();
+        if (res.ok) {
+            let msg = `Added ${data.added} word(s)`;
+            if (data.skipped > 0) msg += `, skipped ${data.skipped} invalid row(s)`;
+            showMessage('upload-message', msg, 'success');
+            fileInput.value = '';
+        } else {
+            showMessage('upload-message', data.error || 'Upload failed', 'error');
+        }
+    } catch {
+        showMessage('upload-message', 'Upload failed', 'error');
+    }
+    btn.disabled = false;
+    btn.textContent = 'Upload';
+}
+
+// --- Add Word ---
+async function addWord() {
+    const lang = document.getElementById('add-lang').value;
+    const term = document.getElementById('add-term').value.trim();
+    const translation = document.getElementById('add-translation').value.trim();
+    if (!term || !translation) return;
+
+    const res = await fetch('/api/words', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({lang_pair: lang, term, translation})
+    });
+    if (res.ok) {
+        document.getElementById('add-term').value = '';
+        document.getElementById('add-translation').value = '';
+        showMessage('add-message', `Added "${term}" successfully`, 'success');
+        document.getElementById('add-term').focus();
+    }
+}
+
+// Allow Enter key to add words
+document.getElementById('add-translation').addEventListener('keydown', e => {
+    if (e.key === 'Enter') addWord();
+});
+document.getElementById('add-term').addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.getElementById('add-translation').focus();
+});
+
+// --- Generate Examples ---
+async function generateExamples() {
+    const btn = document.getElementById('gen-btn');
+    btn.disabled = true;
+    btn.innerHTML = 'Generating...<span class="spinner"></span>';
+    document.getElementById('gen-message').innerHTML = '';
+
+    try {
+        const res = await fetch('/api/generate-examples', {method: 'POST'});
+        const data = await res.json();
+        if (data.updated > 0) {
+            showMessage('gen-message', `Generated examples for ${data.updated} word(s)`, 'success');
+        } else if (data.failed > 0) {
+            showMessage('gen-message', `Failed to generate for ${data.failed} word(s)`, 'error');
+        } else {
+            showMessage('gen-message', 'All words already have examples', 'success');
+        }
+    } catch {
+        showMessage('gen-message', 'Error connecting to API. Is ANTHROPIC_API_KEY set?', 'error');
+    }
+    btn.disabled = false;
+    btn.textContent = 'Generate Examples';
+}
+
+// --- Quiz ---
+let currentQuiz = null;
+
+async function loadQuiz() {
+    const lang = document.getElementById('quiz-lang').value;
+    const params = lang ? `?lang_pair=${lang}` : '';
+    const res = await fetch('/api/quiz/next' + params);
+    const area = document.getElementById('quiz-area');
+
+    if (!res.ok) {
+        area.innerHTML = '<div class="empty-state">No words available. Add some words first!</div>';
+        return;
+    }
+
+    currentQuiz = await res.json();
+    const dirLabel = DIR_LABELS[currentQuiz.lang_pair]?.[currentQuiz.direction] || currentQuiz.direction;
+
+    area.innerHTML = `
+        <div class="quiz-card">
+            <div class="quiz-direction">${dirLabel}</div>
+            <div class="quiz-prompt">${currentQuiz.prompt}</div>
+            <button class="btn btn-primary" onclick="revealAnswer()">Show Answer</button>
+            <div id="quiz-reveal" style="display:none">
+                <div class="quiz-answer">${currentQuiz.answer}</div>
+                ${currentQuiz.example1 ? `<div class="quiz-examples">${currentQuiz.example1}<br>${currentQuiz.example2 || ''}</div>` : ''}
+                <div class="btn-row" style="justify-content:center">
+                    <button class="btn btn-success" onclick="submitAnswer(true)">Correct</button>
+                    <button class="btn btn-danger" onclick="submitAnswer(false)">Incorrect</button>
+                </div>
+                <div class="quiz-score">Score: ${currentQuiz.correct_count} correct / ${currentQuiz.incorrect_count} incorrect</div>
+            </div>
+        </div>`;
+}
+
+function revealAnswer() {
+    document.getElementById('quiz-reveal').style.display = 'block';
+    document.querySelector('.quiz-card .btn-primary').style.display = 'none';
+}
+
+async function submitAnswer(wasCorrect) {
+    await fetch('/api/quiz/answer', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            word_id: currentQuiz.word_id,
+            direction: currentQuiz.direction,
+            was_correct: wasCorrect
+        })
+    });
+    loadQuiz();
+}
+
+// --- Word List ---
+async function loadWordList() {
+    const lang = document.getElementById('list-lang').value;
+    const params = lang ? `?lang_pair=${lang}` : '';
+    const res = await fetch('/api/words' + params);
+    const words = await res.json();
+    const area = document.getElementById('word-list-area');
+
+    if (words.length === 0) {
+        area.innerHTML = '<div class="empty-state">No words yet. Add some!</div>';
+        return;
+    }
+
+    let html = `<table class="word-table">
+        <thead><tr><th>Term</th><th>Translation</th><th>Examples</th><th>Score</th><th>Added</th><th></th></tr></thead><tbody>`;
+    for (const w of words) {
+        const total = w.correct_count + w.incorrect_count;
+        const score = total > 0 ? `${w.correct_count}/${total}` : '-';
+        const date = w.created_at.split('T')[0];
+        const examples = w.example1 ? `<span class="examples-cell">${truncate(w.example1, 50)}</span>` : '<span style="color:#ccc">-</span>';
+        html += `<tr>
+            <td><strong>${esc(w.term)}</strong></td>
+            <td>${esc(w.translation)}</td>
+            <td>${examples}</td>
+            <td>${score}</td>
+            <td>${date}</td>
+            <td><button class="delete-btn" onclick="deleteWord(${w.id})" title="Delete">&times;</button></td>
+        </tr>`;
+    }
+    html += '</tbody></table>';
+    area.innerHTML = html;
+}
+
+async function deleteWord(id) {
+    if (!confirm('Delete this word?')) return;
+    await fetch(`/api/words/${id}`, {method: 'DELETE'});
+    loadWordList();
+}
+
+// --- Stats ---
+async function loadStats() {
+    const res = await fetch('/api/stats');
+    const data = await res.json();
+    const area = document.getElementById('stats-area');
+
+    const pairs = Object.keys(data);
+    if (pairs.length === 0) {
+        area.innerHTML = '<div class="empty-state">No quiz activity in the last 7 days.</div>';
+        return;
+    }
+
+    let html = '';
+    for (const pair of pairs) {
+        const s = data[pair];
+        html += `
+        <div class="stat-card">
+            <h3>${LANG_LABELS[pair] || pair}</h3>
+            <div class="stat-row"><span>Words quizzed</span><span class="stat-value">${s.total}</span></div>
+            <div class="stat-row"><span>Correct</span><span class="stat-value" style="color:#27ae60">${s.correct}</span></div>
+            <div class="stat-row"><span>Incorrect</span><span class="stat-value" style="color:#e74c3c">${s.incorrect}</span></div>
+            <div class="stat-row"><span>Accuracy</span><span class="stat-accuracy">${s.accuracy}%</span></div>
+        </div>`;
+    }
+    area.innerHTML = html;
+}
+
+// --- Helpers ---
+function showMessage(id, text, type) {
+    document.getElementById(id).innerHTML = `<div class="message ${type}">${text}</div>`;
+    setTimeout(() => document.getElementById(id).innerHTML = '', 4000);
+}
+
+function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+}
+
+function truncate(s, n) {
+    return s.length > n ? esc(s.slice(0, n)) + '...' : esc(s);
+}
+</script>
+</body>
+</html>
